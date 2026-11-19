@@ -404,7 +404,7 @@ ExaDisNet read_paradis_system(const char* file, bool verbose)
 template<class F>
 ForceBind make_force(Params& params, typename F::Params& fparams, Cell cell)
 {
-    params.check_params();
+    params.check_params(false);
     System* system = make_system(new SerialDisNet(cell), Crystal(params.crystal), params);
     
     Force* force = exadis_new<F>(system, fparams);
@@ -432,7 +432,7 @@ ForceBind make_force(Params& params, typename F::Params& fparams, Cell cell)
 
 ForceBind make_force_global(Params& params, py::dict& fparams, Cell cell)
 {
-    params.check_params();
+    params.check_params(false);
     System* system = make_system(new SerialDisNet(cell), Crystal(params.crystal), params);
     
     ForceType::GLOBAL_MODEL* force = exadis_new<ForceType::GLOBAL_MODEL>();
@@ -547,7 +547,7 @@ std::vector<Vec3> compute_force_segseglist(ExaDisNet& disnet, double MU, double 
  *-------------------------------------------------------------------------*/
 MobilityBind make_mobility_python(Params& params, py::object pymobility)
 {
-    params.check_params();
+    params.check_params(false);
     Mobility* mobility = exadis_new<MobilityPython>(pymobility);
     return MobilityBind(mobility, params);
 }
@@ -585,7 +585,7 @@ template<class I>
 IntegratorBind make_integrator(Params& params, typename I::Params itgrparams,
                                ForceBind& forcebind, MobilityBind& mobbind)
 {
-    params.check_params();
+    params.check_params(false);
     System* system = make_system(new SerialDisNet(), Crystal(params.crystal), params);
     
     Force* force = forcebind.force;
@@ -652,6 +652,7 @@ double integrate_euler(ExaDisNet& disnet, Params& _params, double dt, std::vecto
  *-------------------------------------------------------------------------*/
 CollisionBind make_collision(std::string collision_mode, Params& params)
 {
+    params.check_params(false);
     System* system = make_system(new SerialDisNet(), Crystal(params.crystal), params);
     
     Collision* collision;
@@ -708,7 +709,7 @@ TopologyBind make_topology(std::string topology_mode, Params& params,
                            typename Topology::Params topolparams,
                            ForceBind& forcebind, MobilityBind& mobbind)
 {
-    params.check_params();
+    params.check_params(false);
     System* system = make_system(new SerialDisNet(), Crystal(params.crystal), params);
     
     Force* force = forcebind.force;
@@ -760,6 +761,7 @@ void handle_topology(ExaDisNet& disnet, TopologyBind& topolbind, double dt)
  *-------------------------------------------------------------------------*/
 RemeshBind make_remesh(std::string remesh_rule, Params& params, RemeshSerial::Params& remeshparams)
 {
+    params.check_params(false);
     System* system = make_system(new SerialDisNet(), Crystal(params.crystal), params);
     
     Remesh* remesh;

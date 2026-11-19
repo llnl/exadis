@@ -382,7 +382,7 @@ public:
 template<class M>
 MobilityBind make_mobility(Params& params, py::dict mobparams)
 {
-    params.check_params();
+    params.check_params(false);
     System* system = make_system(new SerialDisNet(), Crystal(params.crystal), params);
     
     Mobility* mobility = new M(system, mobparams);
