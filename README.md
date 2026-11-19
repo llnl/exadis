@@ -36,16 +36,15 @@ git submodule update
     ```
     ./configure.sh
     ```
-    * Example: build with `CUDA` backend and device architecture `VOLTA70`
+    * Example: build with `CUDA` backend and device architecture `AMPERE80`
     ```
     ./configure.sh \
         -DKokkos_ENABLE_CUDA=On \
-        -DKokkos_ENABLE_CUDA_LAMBDA=On \
-        -DKokkos_ARCH_VOLTA70=On  
+        -DKokkos_ARCH_AMPERE80=On  
     ```
-    * You can also use pre-defined build options and/or create your own build options by setting the options in files `cmake/sys.cmake.<mysystem>`, and then passing build argument `-DSYS=<mysystem>`. E.g., to build for `SYS=lassen` (i.e. using options set in file `cmake/sys.cmake.lassen`):
+    * You can also use pre-defined build options and/or create your own build options by setting the options in files `cmake/sys.cmake.<mysystem>`, and then passing build argument `-DSYS=<mysystem>`. E.g., to build for `SYS=tuo` (i.e. using options set in file `cmake/sys.cmake.tuo`):
     ```
-    ./configure.sh -DSYS=lassen
+    ./configure.sh -DSYS=tuo
     ```
 
 * Step 3: Build the code
@@ -92,12 +91,14 @@ Below is a list of the various CMake build option specific to ExaDiS. The build 
 * `FFTW_LIB_DIR` (optional, default=''): specifies the path of the FFTW library directory
 * `EXADIS_BUILD_EXAMPLES` (optional, default=`Off`): builds examples that are in the `examples/` folder
 * `EXADIS_BUILD_TESTS` (optional, default=`Off`): builds test cases that are in the `tests/` folder
+* `EXADIS_BUILD_TOOLS` (optional, default=`Off`): builds tools that are in the `tools/` folder
 
 Kokkos related main build options: (see full list [here](https://kokkos.org/kokkos-core-wiki/keywords.html))
 * `Kokkos_ENABLE_SERIAL` (optional, default=`On`): enable/disable compilation with the serial (CPU) backend
 * `Kokkos_ENABLE_OPENMP` (optional, default=`On`): enable/disable compilation with the OpenMP backend
-* `Kokkos_ENABLE_CUDA` (optional, default=`Off`): enable/disable compilation with the CUDA backend. If `On`, option `-DKokkos_ENABLE_CUDA_LAMBDA=On` is also required, and a device architecture must be provided, e.g. `-DKokkos_ARCH_VOLTA70=On`.
+* `Kokkos_ENABLE_CUDA` (optional, default=`Off`): enable/disable compilation with the CUDA backend. If `On`, a device architecture must be provided, e.g. `-DKokkos_ARCH_AMPERE80=On`.
 * `Kokkos_ENABLE_HIP` (optional, default=`Off`): enable/disable compilation with the HIP backend.
+* `Kokkos_ENABLE_SYCL` (optional, default=`Off`): enable/disable compilation with the SYCL backend.
 * `Kokkos_ROOT` (optional, default=none) : specifies the path to a pre-existing Kokkos installation. Do not specify any of the above Kokkos options if this option is used; ExaDiS will be built with the backends that the pre-existing Kokkos installation was built for.
 
 
@@ -110,6 +111,7 @@ Brief description of the directories within this repository:
 * `python/` : files related to the python binding implementation
 * `src/` : C++ source and header files (`*.cpp`, `*.h`)
 * `tests/` : files for testing and debugging
+* `tools/` : set of tools that implement additional features
 
 
 ## Simulation examples
@@ -135,5 +137,5 @@ ExaDiS is released under the BSD-3 license. See [LICENSE](LICENSE) for details.
 LLNL-CODE-862972
 
 
-## Author
+## Lead author
 Nicolas Bertin (bertin1@llnl.gov)
