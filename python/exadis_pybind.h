@@ -215,7 +215,9 @@ struct ExaDisNet {
     Crystal* get_crystal() { return &system->crystal; }
     SerialDisNet* get_serial_network() { return system->get_serial_network(); }
     
-    SerialDisNet::DisLinks physical_links() { return system->get_serial_network()->physical_links(); }
+    SerialDisNet::DisLinks physical_links(std::vector<int> physical_nodes) {
+        return system->get_serial_network()->physical_links(physical_nodes);
+    }
     
     void write_data(std::string filename) { system->get_serial_network()->write_data(filename); }
 };
