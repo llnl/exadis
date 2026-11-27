@@ -494,7 +494,7 @@ void ExaDiSApp::output(Control& ctrl)
         int outfilenum = istep;
         if (ctrl.outfreqdt > 0.0) {
             outfiletime = tottime;
-            outfilenum = outfilecounter++;
+            //outfilenum = outfilecounter++;
         }
         
         system->write_config(outputdir+"/config."+std::to_string(outfilenum)+".data");
