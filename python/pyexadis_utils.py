@@ -791,16 +791,16 @@ def write_ca(N: DisNetManager, cafile: str, crystal: str, Rorient: np.ndarray=np
         f.write("0.0 1.0 1.0\n")
     f.write("END_STRUCTURE_TYPE\n")
     
-    net = N.get_disnet(ExaDisNet).net._get_serial_network()
-    origin = scale*np.array(net.cell.origin)
-    H = scale*np.array(net.cell.h)
+    cell = N.get_disnet(ExaDisNet).cell
+    origin = scale*np.array(cell.origin)
+    H = scale*np.array(cell.h)
     f.write("SIMULATION_CELL_ORIGIN %f %f %f\n" % tuple(origin))
     f.write("SIMULATION_CELL_MATRIX\n")
     f.write("%f %f %f\n" % (H[0][0], H[0][1], H[0][2]))
     f.write("%f %f %f\n" % (H[1][0], H[1][1], H[1][2]))
     f.write("%f %f %f\n" % (H[2][0], H[2][1], H[2][2]))
     
-    f.write("PBC_FLAGS %d %d %d\n" % tuple(net.cell.is_periodic()))
+    f.write("PBC_FLAGS %d %d %d\n" % tuple(cell.is_periodic()))
     
     Rorient = Rorient / np.linalg.norm(Rorient, axis=1)[:,None]
     Rinv = np.linalg.inv(Rorient)
@@ -815,60 +815,90 @@ def write_ca(N: DisNetManager, cafile: str, crystal: str, Rorient: np.ndarray=np
     f.write("CLUSTER_SIZE 0\n")
     f.write("END_CLUSTER\n")
     
-    physlinks = N.get_disnet(ExaDisNet).net.physical_links()
-    endnodes = -np.ones((physlinks.number_of_links, 2), dtype=int)
-    
-    f.write("DISLOCATIONS %d\n" % physlinks.number_of_links)
-    for i in range(physlinks.number_of_links):
-        f.write("%d\n" % i)
-        burg = bscale * np.matmul(Rinv, net.segs(physlinks.links_segs[i][0]).burg) # crystal frame
-        endnodes[i] = [physlinks.links_nodes[i][0], physlinks.links_nodes[i][-1]]
-        s0 = physlinks.links_segs[i][0]
-        n0 = net.segs(s0).n1
-        for j in range(len(physlinks.links_nodes[i])):
-            n = physlinks.links_nodes[i][j]
-            if j == 0:
-                refpos = np.array(net.cell.pbc_fold(np.array(net.nodes(n).pos)[None,:])[0])
-                order = 1 if n == n0 else -1
-                f.write("%f %f %f\n" % (order*burg[0], order*burg[1], order*burg[2]))
-                f.write("%d\n" % 1)
-                f.write("%d\n" % (len(physlinks.links_segs[i])+1))
-                f.write("%f %f %f\n" % tuple(scale*refpos))
-            else:
-                curpos = np.array(net.cell.closest_image(Rref=refpos, R=net.nodes(n).pos))
-                f.write("%f %f %f\n" % tuple(scale*curpos))
-                refpos = curpos
+    # Extract all network data at once
+    net = N.get_disnet(ExaDisNet).net
+    physlinks = net.physical_links()
+    num_links = physlinks.number_of_links
+    links_segs = physlinks.links_segs
+    links_nodes = physlinks.links_nodes
+    segs_link = np.asarray(physlinks.segs_link, dtype=int)
 
-    cyclicIndex = np.zeros(net.number_of_nodes(), dtype=int)
+    nodes_arr = np.asarray(net.get_nodes_array(), dtype=float).reshape(-1, 6)
+    segs_arr = np.asarray(net.get_segs_array(), dtype=float).reshape(-1, 8)
+    rn = nodes_arr[:,2:5]
+    segs_n1 = segs_arr[:,0].astype(int)
+    segs_n2 = segs_arr[:,1].astype(int)
+    segs_burg = segs_arr[:,2:5]
+    num_nodes = rn.shape[0]
 
-    f.write("DISLOCATION_JUNCTIONS\n")
-    for i in range(physlinks.number_of_links):
+    # Flatten links data
+    nlink_nodes = np.array([len(l) for l in links_nodes], dtype=int)
+    link_start = np.concatenate(([0], np.cumsum(nlink_nodes)))
+    flat_nodes = np.fromiter((n for l in links_nodes for n in l), dtype=int, count=int(link_start[-1]))
+    seg0 = np.array([l[0] for l in links_segs], dtype=int)
+    nlink_segs = np.array([len(l) for l in links_segs], dtype=int)
+    endnodes = np.stack((flat_nodes[link_start[:-1]], flat_nodes[link_start[1:]-1]), axis=1)
+
+    # Burgers vectors in the crystal frame, sense along the link
+    order = np.where(endnodes[:,0] == segs_n1[seg0], 1.0, -1.0)
+    burgs = order[:,None] * bscale * np.matmul(segs_burg[seg0], Rinv.T)
+
+    # Unwrapped node positions along each link
+    pos = rn[flat_nodes]
+    dr = np.zeros_like(pos)
+    if pos.shape[0] > 1:
+        pprev, pcur = pos[:-1], pos[1:]
+        dr[1:] = np.array(cell.closest_image(Rref=pprev, R=pcur)).reshape(-1, 3) - pprev
+    if num_links > 0:
+        first = link_start[:-1]
+        dr[first] = np.array(cell.pbc_fold(pos[first])).reshape(-1, 3)
+
+    lines = ["DISLOCATIONS %d\n" % num_links]
+    for i in range(num_links):
+        lines.append("%d\n%f %f %f\n1\n%d\n" % (i, *burgs[i], nlink_segs[i]+1))
+        posi = scale * np.cumsum(dr[link_start[i]:link_start[i+1]], axis=0)
+        lines.append("".join("%f %f %f\n" % tuple(p) for p in posi))
+    f.write("".join(lines))
+
+    # Sorted list of links connected to each node
+    node_links = [[] for _ in range(num_nodes)]
+    for s, (n1, n2) in enumerate(zip(segs_n1, segs_n2)):
+        l = segs_link[s]
+        node_links[n1].append(l)
+        node_links[n2].append(l)
+    for nl in node_links: nl.sort()
+
+    cyclicIndex = np.zeros(num_nodes, dtype=int)
+
+    lines = ["DISLOCATION_JUNCTIONS\n"]
+    pairs = []
+    for i in range(num_links):
         for j in range(2):
             ni = endnodes[i][1-j]
-            conni = net.conn(ni)
-            connlist = sorted([physlinks.segs_link[conni.seg(k)] for k in range(conni.num)])
+            connlist = node_links[ni]
             cyclicIndex[ni] += 1
-            dislocid = connlist[cyclicIndex[ni] % conni.num]
-            if endnodes[dislocid][0] == ni:
+            dislocid = connlist[cyclicIndex[ni] % len(connlist)]
+            e0, e1 = endnodes[dislocid]
+            if e0 == ni:
                 ie = 0
-            elif endnodes[dislocid][1] == ni:
+            elif e1 == ni:
                 ie = 1
             else:
                 raise ValueError("Error: cannot find matching end node in write_ca()")
-            #if dislocid == i: ie = j
-            if endnodes[dislocid][0] == endnodes[dislocid][1]: ie = j
-            f.write("%d %d\n" % (ie, dislocid))
-            
-        if 1:
-            # Check node pairing
-            nni = endnodes[dislocid][ie]
-            r0 = np.array(net.nodes(ni).pos)
-            r1 = np.array(net.cell.closest_image(Rref=r0, R=net.nodes(nni).pos))
-            alias_dist = np.linalg.norm(r1-r0)
-            if alias_dist > 0.1:
-                print(" Warning: junction nodes %d and %d are not overlapping, dist = %f\n" % (ni, nni, alias_dist))
-    
+            if e0 == e1: ie = j
+            lines.append("%d %d\n" % (ie, dislocid))
+        # Check node pairing
+        pairs.append((ni, endnodes[dislocid][ie]))
+    f.write("".join(lines))
     f.close()
+
+    if len(pairs) > 0:
+        pairs = np.array(pairs, dtype=int)
+        r0 = rn[pairs[:,0]]
+        r1 = np.array(cell.closest_image(Rref=r0, R=rn[pairs[:,1]])).reshape(-1, 3)
+        alias_dist = np.linalg.norm(r1-r0, axis=1)
+        for k in np.where(alias_dist > 0.1)[0]:
+            print(" Warning: junction nodes %d and %d are not overlapping, dist = %f\n" % (*pairs[k], alias_dist[k]))
 
 
 def _import_h5py():
