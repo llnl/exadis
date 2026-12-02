@@ -269,6 +269,8 @@ class CalForce:
                     fparams[key] = pyexadis.Force.CORE_SELF_PKEXT.Params(**val)
                 elif key == 'FORCE_COREMD_SELF_PKEXT':
                     fparams[key] = pyexadis.Force.COREMD_SELF_PKEXT.Params(**val)
+                elif key == 'FORCE_PARTICLE':
+                    fparams[key] = pyexadis.Force.PARTICLE.Params(**val)
                 elif key == 'FORCE_SEGSEG_ISO':
                     fparams[key] = pyexadis.Force.SEGSEG_ISO.Params(**val)
                 elif key == 'FORCE_SEGSEG_ISO_FFT':

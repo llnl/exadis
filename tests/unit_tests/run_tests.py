@@ -212,6 +212,7 @@ def main():
         ("Test_Pyexadis_Init", [sys.executable, "test_pyexadis.py", "test_init"], ["pass"], None),
         
         ("Test_Force_LT_Python", [sys.executable, "test_force.py", "lt"], "expected_output/test_force_lt.dat", None),
+        ("Test_Force_Particle_Python", [sys.executable, "test_particle_force.py"], ["PASS"], None),
         ("Test_Force_CUTOFF_Python", [sys.executable, "test_force.py", "cutoff"], "expected_output/test_force_cutoff.dat", None),
         ("Test_Force_DDD-FFT_Python", [sys.executable, "test_force.py", "ddd_fft"], "expected_output/test_force_ddd_fft.dat", None),
         ("Test_Force_FFT_Python", [sys.executable, "test_force.py", "fft"], "expected_output/test_force_fft.dat", None),
