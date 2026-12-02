@@ -706,7 +706,7 @@ class SimulateNetwork:
         """
         from pyexadis_utils import write_data, write_vtk, write_ca, write_hdf5
         if basename is None:
-            basename = f"config.{state["istep"]}"
+            basename = f"config.{state['istep']}"
         for file_format in self.write_format:
             if file_format.lower() in ['data', 'paradis']:
                 write_data(N, os.path.join(self.write_dir, f"{basename}.data"))
