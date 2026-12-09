@@ -124,11 +124,11 @@ void write_output(Cell& cell, std::vector<int> N, Mat33* gridval,
  *-------------------------------------------------------------------------*/
 int main(int argc, char* argv[])
 {
-    ExaDiS::Initialize init(argc, argv);
-    
     printf("----------------------------------------------------\n");
 	printf("ExaDiS compute stress field\n");
 	printf("----------------------------------------------------\n");
+
+    ExaDiS::Initialize init(argc, argv, EXADIS_SERIAL_ONLY("StressField"));
     
     std::string datafile;
     int N = 32;

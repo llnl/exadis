@@ -33,7 +33,7 @@ ExaDiSApp::ExaDiSApp(int argc, char* argv[])
         printf("ExaDiS\n");
         printf("----------------------------------------------------\n");
         printf("Version: %s\n", EXADIS_VERSION);
-#ifdef MPI
+#ifdef EXADIS_MPI
         printf("MPI build\n");
 #else
         printf("Serial build\n");
@@ -234,10 +234,6 @@ void ExaDiSApp::write_restart(std::string restartfile)
  *-------------------------------------------------------------------------*/
 void ExaDiSApp::read_restart(std::string restartfile)
 {
-#ifdef MPI
-    ExaDiS_fatal("read_restart() not implemented for MPI\n");
-#endif
-    
     FILE* fp = fopen(restartfile.c_str(), "r");
     if (fp == NULL)
         ExaDiS_fatal("Error: cannot open restart file %s\n", restartfile.c_str());

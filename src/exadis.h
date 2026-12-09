@@ -15,7 +15,7 @@
 
 #include <Kokkos_Core.hpp>
 
-#ifdef MPI
+#ifdef EXADIS_MPI
 #include <mpi.h>
 #error "This branch does not support MPI"
 #endif

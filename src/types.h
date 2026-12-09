@@ -75,11 +75,33 @@ template <unsigned int error> void print_(const char *format, ...);
  *                  to initialize and finalize both Kokkos and MPI.
  *
  *-------------------------------------------------------------------------*/
+struct InitOptions {
+    bool serial_only = false;
+    std::string app_name;
+    InitOptions& set_serial_only(const std::string& name) {
+        serial_only = true;
+        app_name = name;
+        return *this;
+    }
+};
+#define EXADIS_SERIAL_ONLY(name) ExaDiS::InitOptions().set_serial_only(name)
+
 class Initialize {
 public:
-    Initialize(int argc, char* argv[]) {
-#ifdef MPI
+    Initialize(int argc, char* argv[], const InitOptions& opts = InitOptions()) : options(opts) {
+#ifdef EXADIS_MPI
         MPI_Init(&argc, &argv);
+        if (options.serial_only) {
+            int nprocs, rank;
+            MPI_Comm_size(MPI_COMM_WORLD, &nprocs);
+            MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+            if (nprocs > 1) {
+                if (rank == 0)
+                    printf("Error: ExaDiS application %s can only be run in serial "
+                           "(launched with %d MPI ranks)\n", options.app_name.c_str(), nprocs);
+                MPI_Abort(MPI_COMM_WORLD, 1);
+            }
+        }
 #endif
         if (Kokkos::is_initialized()) {
             Kokkos::abort(Kokkos::Impl::scopeguard_create_while_initialized_warning().c_str());
@@ -94,10 +116,15 @@ public:
             Kokkos::abort(Kokkos::Impl::scopeguard_destruct_after_finalize_warning().c_str());
         }
         Kokkos::finalize();
-#ifdef MPI
+#ifdef EXADIS_MPI
         MPI_Finalize();
 #endif
     }
+
+    const InitOptions& get_options() const { return options; }
+
+private:
+    InitOptions options;
 };
 
 /*---------------------------------------------------------------------------
