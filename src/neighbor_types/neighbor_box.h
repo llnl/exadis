@@ -23,7 +23,6 @@
 #define FIX_CUDA_NOINLINE
 #endif
 
-#include <climits>
 #include "neighbor.h"
 
 namespace ExaDiS {
@@ -386,8 +385,8 @@ public:
         }
         
         KOKKOS_INLINE_FUNCTION
-        void operator() (int i, long long& psum, bool is_final) const {
-            if (is_final) neilist->beg(i) = (int)psum;
+        void operator() (int i, int64_t& psum, bool is_final) const {
+            if (is_final) neilist->beg(i) = psum;
             psum += neilist->count(i);
         }
         
@@ -402,8 +401,8 @@ public:
             } else {
                 i = j;
             }
-            int beg = neilist->beg(i);
-            
+            int64_t beg = neilist->beg(i);
+
             Vec3 p = neighbox->get_node_pos(net, i, input_type);
             Vec3i id = neighbox->find_box_coord(p);
             
@@ -453,16 +452,12 @@ public:
             Kokkos::resize(neilist->beg, Ntype_local);
             Kokkos::fence();
             
-            // Count in 64 bits: the list is indexed with ints
-            long long Ntotnei = 0;
+            int64_t Ntotnei = 0;
             Kokkos::parallel_scan(Ntype_local, *this, Ntotnei);
             Kokkos::fence();
-            if (Ntotnei > (long long)INT_MAX)
-                ExaDiS_fatal("Error: neighbor list too long (%lld entries for %d items, cutoff = %e)\n",
-                             Ntotnei, Nid, neighbox->cutoff);
-            
+
             Kokkos::deep_copy(neilist->count, 0);
-            neilist->Ntotnei = (int)Ntotnei;
+            neilist->Ntotnei = Ntotnei;
             resize_view(neilist->list, Ntotnei);
             
             Kokkos::parallel_for(Kokkos::RangePolicy<Kokkos::LaunchBounds<64,1>>(0, Nid*Nbox), *this);

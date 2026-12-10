@@ -279,7 +279,7 @@ public:
             if (s->newseg >= 0 && s->nconn > 0 && i == s->nid[0]) {
                 if (n == s->neilist->count(i)) return s->newseg;
             }
-            int beg = s->neilist->beg(i);
+            int64_t beg = s->neilist->beg(i);
             return s->neilist->list(beg+n);
         }
     };
