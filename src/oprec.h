@@ -9,6 +9,8 @@
  *  Using this data, a player implemented in the driver class can re-play 
  *  a simulation from previously saved OpRec files, bypassing all
  *  computations.
+ *  It is also possible to attach a OpRecAnalysis class to the player
+ *  to perform user-defined analyses of the network evolution.
  *
  *  Note: The OpRec output option (from the driver) uses 3 frequencies:
  *      - oprecwritefreq: frequency at which the list of operations stored
@@ -30,9 +32,9 @@
 #ifndef EXADIS_OPREC_H
 #define EXADIS_OPREC_H
 
-#include "network.h"
-#include <any>
+#include "system.h"
 #include <sstream>
+#include <variant>
 
 #define OPREC_VERSION "1.1"
 
@@ -46,19 +48,17 @@ namespace ExaDiS {
 struct OpRec {
     
     enum OpTypes {
-        INITIALIZE,
-        TIME_INTEGRATE,
-        PLASTIC_STRAIN,
-        MOVE_NODE,
-        SPLIT_SEG,
-        MERGE_NODES,
-        SPLIT_MULTI_NODE,
-        UPDATE_SEG_PLANE,
-        PURGE_NETWORK,
-        UPDATE_OUTPUT
+        INITIALIZE = 0,
+        TIME_INTEGRATE = 1,
+        PLASTIC_STRAIN = 2,
+        MOVE_NODE = 3,
+        SPLIT_SEG = 4,
+        MERGE_NODES = 5,
+        SPLIT_MULTI_NODE = 6,
+        UPDATE_SEG_PLANE = 7,
+        PURGE_NETWORK = 8,
+        UPDATE_OUTPUT = 9
     };
-    
-    typedef std::any OpAny;
     
     struct Initialize {
         double version; std::string commname; Vec3i ndom;
@@ -69,7 +69,7 @@ struct OpRec {
                    &type, &version, buffer, &ndom.x, &ndom.y, &ndom.z);
             commname = std::string(buffer);
         }
-        inline void write(FILE* fp) {
+        inline void write(FILE* fp) const {
             fprintf(fp, "%d %s %s %d %d %d\n",
                     INITIALIZE, OPREC_VERSION, commname.c_str(), ndom.x, ndom.y, ndom.z);
         }
@@ -83,7 +83,7 @@ struct OpRec {
             sscanf(line, "%d %d %lf",
                    &type, &rec_pos, &dt);
         }
-        inline void write(FILE* fp) {
+        inline void write(FILE* fp) const {
             fprintf(fp, "%d %d %e\n",
                     TIME_INTEGRATE, rec_pos, dt);
         }
@@ -104,7 +104,7 @@ struct OpRec {
                    &dWp[1][0], &dWp[1][1], &dWp[1][2],
                    &dWp[2][0], &dWp[2][1], &dWp[2][2]);
         }
-        inline void write(FILE* fp) {
+        inline void write(FILE* fp) const {
             fprintf(fp, "%d %e %e %e %e %e %e %e %e %e %e %e %e %e %e %e %e %e %e %e\n",
                     PLASTIC_STRAIN, density,
                     dEp.xx(), dEp.xy(), dEp.xz(),
@@ -124,7 +124,7 @@ struct OpRec {
             sscanf(line, "%d %d %d %lf %lf %lf",
                    &type, &tag.domain, &tag.index, &pos.x, &pos.y, &pos.z);
         }
-        inline void write(FILE* fp) {
+        inline void write(FILE* fp) const {
             fprintf(fp, "%d %d %d %e %e %e\n",
                     MOVE_NODE, tag.domain, tag.index, pos.x, pos.y, pos.z);
         }
@@ -140,7 +140,7 @@ struct OpRec {
                    &type, &tag1.domain, &tag1.index, &tag2.domain, &tag2.index,
                    &pos.x, &pos.y, &pos.z, &tagnew.domain, &tagnew.index);
         }
-        inline void write(FILE* fp) {
+        inline void write(FILE* fp) const {
             fprintf(fp, "%d %d %d %d %d %e %e %e %d %d\n",
                     SPLIT_SEG, tag1.domain, tag1.index, tag2.domain, tag2.index,
                     pos.x, pos.y, pos.z, tagnew.domain, tagnew.index);
@@ -157,7 +157,7 @@ struct OpRec {
                    &type, &tag1.domain, &tag1.index, &tag2.domain, &tag2.index,
                    &pos.x, &pos.y, &pos.z);
         }
-        inline void write(FILE* fp) {
+        inline void write(FILE* fp) const {
             fprintf(fp, "%d %d %d %d %d %e %e %e\n",
                     MERGE_NODES, tag1.domain, tag1.index, tag2.domain, tag2.index,
                     pos.x, pos.y, pos.z);
@@ -180,7 +180,7 @@ struct OpRec {
             }
             sline >> p0.x >> p0.y >> p0.z >> p1.x >> p1.y >> p1.z >> tagnew.domain >> tagnew.index;
         }
-        inline void write(FILE* fp) {
+        inline void write(FILE* fp) const {
             fprintf(fp, "%d %d %d %d",
                     SPLIT_MULTI_NODE, tag.domain, tag.index, (int)tagarms.size());
             for (const auto& t : tagarms)
@@ -200,7 +200,7 @@ struct OpRec {
                    &type, &tag1.domain, &tag1.index, &tag2.domain, &tag2.index,
                    &plane.x, &plane.y, &plane.z);
         }
-        inline void write(FILE* fp) {
+        inline void write(FILE* fp) const {
             fprintf(fp, "%d %d %d %d %d %e %e %e\n",
                     UPDATE_SEG_PLANE, tag1.domain, tag1.index, tag2.domain, tag2.index,
                     plane.x, plane.y, plane.z);
@@ -210,7 +210,7 @@ struct OpRec {
     struct PurgeNetwork {
         PurgeNetwork() {}
         PurgeNetwork(char* line) {}
-        inline void write(FILE* fp) {
+        inline void write(FILE* fp) const {
             fprintf(fp, "%d\n",
                     PURGE_NETWORK);
         }
@@ -219,14 +219,26 @@ struct OpRec {
     struct UpdateOutput {
         UpdateOutput() {}
         UpdateOutput(char* line) {}
-        inline void write(FILE* fp) {
+        inline void write(FILE* fp) const {
             fprintf(fp, "%d\n",
                     UPDATE_OUTPUT);
         }
     };
     
-    
-    std::vector<OpAny> ops;
+    using Operation = std::variant<
+        Initialize,
+        TimeIntegrate,
+        PlasticStrain,
+        MoveNode,
+        SplitSeg,
+        MergeNodes,
+        SplitMultiNode,
+        UpdateSegPlane,
+        PurgeNetwork,
+        UpdateOutput
+    >;
+
+    std::vector<Operation> ops;
     int iop = -1;
     int filecounter = 0;
     bool record = false;
@@ -249,21 +261,143 @@ struct OpRec {
         return (++iop < ops.size());
     }
     
-    OpAny* current() {
+    Operation* current() {
         return &ops[iop];
     }
     
-    OpAny* iterate() {
+    Operation* iterate() {
         if (!step()) {
             printf("Error: oprec reached end of op list\n");
             exit(1);
         }
-        return &ops[iop];
+        return current();
     }
     
     void write_file(std::string oprec_file);
     void read_file(std::string oprec_file);
 };
+
+/*---------------------------------------------------------------------------
+ *
+ *    Struct:       NodeMap
+ *
+ *-------------------------------------------------------------------------*/
+struct NodeMap {
+    std::map<NodeTag,int> map;
+    
+    void reset(SerialDisNet* network);
+    void add(const NodeTag& tag, int i);
+    int find(const NodeTag& tag, bool required=true);
+    int find_seg(SerialDisNet* network, const NodeTag& tag1, const NodeTag& tag2);
+    int find_arm(SerialDisNet* network, const NodeTag& tag1, const NodeTag& tag2);
+    void check_size(SerialDisNet* network, std::string name);
+};
+
+/*---------------------------------------------------------------------------
+ *
+ *    Struct:       OpRecContext
+ *                  Context handed to OpRecAnalysis hooks: gives access to
+ *                  the system being replayed and to the tag->index map.
+ *
+ *-------------------------------------------------------------------------*/
+struct OpRecContext {
+    System* system;
+    NodeMap& nodemap;
+
+    // Fetch the serial network lazily: operations such as TimeIntegrate
+    // work on the device network, so eagerly calling get_serial_network()
+    // for every operation would trigger unnecessary memory transfers.
+    SerialDisNet* network() const { return system->get_serial_network(); }
+    int find(const NodeTag& tag) const { return nodemap.find(tag); }
+};
+
+/*---------------------------------------------------------------------------
+ *
+ *    Struct:       OpRecResult
+ *                  Uniform outcome of an operation passed to after() hooks.
+ *
+ *-------------------------------------------------------------------------*/
+struct OpRecResult {
+    bool error = false; // MergeNodes: merge was reverted (network unchanged)
+    int inew = -1;      // SplitSeg / SplitMultiNode: index of the new node
+};
+
+/*---------------------------------------------------------------------------
+ *
+ *    Class:        OpRecAnalysis
+ *                  Base class for user-defined analyses of the network
+ *                  evolution. An analysis is attached to an OpRecPlayer
+ *                  and is notified before and after each operation is
+ *                  applied by the player. The operation itself is always
+ *                  executed by the canonical core code, so an analysis only
+ *                  needs to inspect the network state around it, e.g.
+ *                  by taking a snapshot in before() and comparing in after().
+ *                  Override only the hooks of interest; defaults are no-ops.
+ *
+ *-------------------------------------------------------------------------*/
+#define OPREC_ANALYSIS_HOOKS(T)                                                      \
+    virtual void before(const OpRec::T& op, const OpRecContext& ctx) {}              \
+    virtual void after(const OpRec::T& op, const OpRecContext& ctx, const OpRecResult& res) {}
+
+class OpRecAnalysis {
+public:
+    virtual ~OpRecAnalysis() = default;
+    OPREC_ANALYSIS_HOOKS(Initialize)
+    OPREC_ANALYSIS_HOOKS(TimeIntegrate)
+    OPREC_ANALYSIS_HOOKS(PlasticStrain)
+    OPREC_ANALYSIS_HOOKS(MoveNode)
+    OPREC_ANALYSIS_HOOKS(SplitSeg)
+    OPREC_ANALYSIS_HOOKS(MergeNodes)
+    OPREC_ANALYSIS_HOOKS(SplitMultiNode)
+    OPREC_ANALYSIS_HOOKS(UpdateSegPlane)
+    OPREC_ANALYSIS_HOOKS(PurgeNetwork)
+    OPREC_ANALYSIS_HOOKS(UpdateOutput)
+};
+
+#undef OPREC_ANALYSIS_HOOKS
+
+/*---------------------------------------------------------------------------
+ *
+ *    Class:        OpRecPlayer
+ *
+ *-------------------------------------------------------------------------*/
+class OpRecPlayer {
+public:
+    System* system = nullptr;
+    NodeMap nodemap;
+    std::vector<OpRecAnalysis*> analyses; // non-owning
+
+    OpRecPlayer(System* _system);
+    virtual ~OpRecPlayer() = default;
+
+    void add_analysis(OpRecAnalysis* analysis) { analyses.push_back(analysis); }
+    void replay(const std::vector<OpRec::Operation>& ops);
+
+    virtual void handle(const OpRec::Initialize& op);
+    virtual void handle(const OpRec::TimeIntegrate& op);
+    virtual void handle(const OpRec::PlasticStrain& op);
+    virtual void handle(const OpRec::MoveNode& op);
+    virtual int handle(const OpRec::SplitSeg& op);
+    virtual bool handle(const OpRec::MergeNodes& op);
+    virtual int handle(const OpRec::SplitMultiNode& op);
+    virtual void handle(const OpRec::UpdateSegPlane& op);
+    virtual void handle(const OpRec::PurgeNetwork& op);
+    virtual void handle(const OpRec::UpdateOutput& op);
+    virtual void execute(const OpRec::Operation& op);
+};
+
+/*---------------------------------------------------------------------------
+ *
+ *    Function:     oprec_replay_on_copy()
+ *                  Replay a list of operations on a private copy of a
+ *                  reference network, notifying the given analyses. The
+ *                  copy is discarded afterwards, so the actual simulation
+ *                  is left untouched.
+ *
+ *-------------------------------------------------------------------------*/
+void oprec_replay_on_copy(System* system, const SerialDisNet& ref_net,
+                          const std::vector<OpRec::Operation>& ops,
+                          const std::vector<OpRecAnalysis*>& analyses);
 
 } // namespace ExaDiS
 

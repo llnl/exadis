@@ -9,6 +9,8 @@
  *  Using this data, a player implemented in the driver class can re-play 
  *  a simulation from previously saved OpRec files, bypassing all
  *  computations.
+ *  It is also possible to attach a OpRecAnalysis class to the player
+ *  to perform user-defined analyses of the network evolution.
  *
  *  Note: The OpRec output option (from the driver) uses 3 frequencies:
  *      - oprecwritefreq: frequency at which the list of operations stored
@@ -28,12 +30,13 @@
 
 #include "oprec.h"
 #include "driver.h"
+#include <type_traits>
 
 namespace ExaDiS {
 
 /*---------------------------------------------------------------------------
  *
- *    Struct:       OpRec::write_file()
+ *    Method:       OpRec::write_file()
  *
  *-------------------------------------------------------------------------*/
 void OpRec::write_file(std::string oprec_file)
@@ -47,29 +50,8 @@ void OpRec::write_file(std::string oprec_file)
     if (fp == NULL)
         ExaDiS_fatal("Error: cannot open oprec file %s\n", oprec_file.c_str());
     
-    for (const auto& op : ops) {
-        if (op.type() == typeid(Initialize)) {
-            std::any_cast<Initialize>(op).write(fp);
-        } else if (op.type() == typeid(TimeIntegrate)) {
-            std::any_cast<TimeIntegrate>(op).write(fp);
-        } else if (op.type() == typeid(PlasticStrain)) {
-            std::any_cast<PlasticStrain>(op).write(fp);
-        } else if (op.type() == typeid(MoveNode)) {
-            std::any_cast<MoveNode>(op).write(fp);
-        } else if (op.type() == typeid(SplitSeg)) {
-            std::any_cast<SplitSeg>(op).write(fp);
-        } else if (op.type() == typeid(MergeNodes)) {
-            std::any_cast<MergeNodes>(op).write(fp);
-        } else if (op.type() == typeid(SplitMultiNode)) {
-            std::any_cast<SplitMultiNode>(op).write(fp);
-        } else if (op.type() == typeid(UpdateSegPlane)) {
-            std::any_cast<UpdateSegPlane>(op).write(fp);
-        } else if (op.type() == typeid(PurgeNetwork)) {
-            std::any_cast<PurgeNetwork>(op).write(fp);
-        } else if (op.type() == typeid(UpdateOutput)) {
-            std::any_cast<UpdateOutput>(op).write(fp);
-        }
-    }
+    for (const auto& op : ops)
+        std::visit([fp](const auto& concrete_op) { concrete_op.write(fp); }, op);
     
     fclose(fp);
     
@@ -78,7 +60,7 @@ void OpRec::write_file(std::string oprec_file)
 
 /*---------------------------------------------------------------------------
  *
- *    Struct:       OpRec::read_file()
+ *    Method:       OpRec::read_file()
  *
  *-------------------------------------------------------------------------*/
 void OpRec::read_file(std::string oprec_file)
@@ -95,7 +77,7 @@ void OpRec::read_file(std::string oprec_file)
     while (getline(&line, &len, fp) != -1) {
         int optype;
         sscanf(line, "%d", &optype);
-        
+
         switch (optype) {
             case INITIALIZE:
                 ops.push_back(Initialize(line));
@@ -137,7 +119,254 @@ void OpRec::read_file(std::string oprec_file)
 
 /*---------------------------------------------------------------------------
  *
- *    Function:     ExaDiSApp::oprec_save_integration
+ *    Struct:       NodeMap
+ *                  Struct to track and retrieve nodes by their tag
+ *
+ *-------------------------------------------------------------------------*/
+void NodeMap::reset(SerialDisNet* network) {
+    map.clear();
+    for (size_t i = 0; i < network->nodes.size(); i++)
+        map.emplace(network->nodes[i].tag, i);
+}
+
+void NodeMap::add(const NodeTag& tag, int i) {
+    if (find(tag, false) != -1)
+        ExaDiS_fatal("Error: node with tag = (%d,%d) already exists\n", tag.domain, tag.index);
+    map.emplace(tag, i);
+}
+
+int NodeMap::find(const NodeTag& tag, bool required) {
+    auto iter = map.find(tag);
+    if (iter == map.end()) {
+        if (required)
+            ExaDiS_fatal("Error: cannot find node with tag = (%d,%d)\n", tag.domain, tag.index);
+        return -1;
+    } else {
+        return iter->second;
+    }
+}
+
+int NodeMap::find_seg(SerialDisNet* network, const NodeTag& tag1, const NodeTag& tag2) {
+    int n1 = find(tag1);
+    int s = -1;
+    for (int i = 0; i < network->conn[n1].num; i++) {
+        if (network->nodes[network->conn[n1].node[i]].tag == tag2) {
+            s = network->conn[n1].seg[i]; break;
+        }
+    }
+    if (s < 0)
+        ExaDiS_fatal("Error: cannot find segment with tag = (%d,%d)-(%d,%d)\n",
+        tag1.domain, tag1.index, tag2.domain, tag2.index);
+    return s;
+}
+
+int NodeMap::find_arm(SerialDisNet* network, const NodeTag& tag1, const NodeTag& tag2) {
+    int n1 = find(tag1);
+    int c = -1;
+    for (int i = 0; i < network->conn[n1].num; i++) {
+        if (network->nodes[network->conn[n1].node[i]].tag == tag2) {
+            c = i; break;
+        }
+    }
+    if (c < 0)
+        ExaDiS_fatal("Error: cannot find arm with tag = (%d,%d)-(%d,%d)\n",
+        tag1.domain, tag1.index, tag2.domain, tag2.index);
+    return c;
+}
+
+void NodeMap::check_size(SerialDisNet* network, std::string name) {
+    if (map.size() != network->nodes.size())
+        ExaDiS_fatal("Error: inconsistent node sizes %lu - %lu after %s\n",
+        map.size(), network->nodes.size(), name.c_str());
+}
+
+/*---------------------------------------------------------------------------
+ *
+ *    Class:        OpRecPlayer
+ *                  Methods to replay a simulation from oprec files
+ *
+ *-------------------------------------------------------------------------*/
+OpRecPlayer::OpRecPlayer(System* _system) : system(_system) {
+    nodemap.reset(system->get_serial_network());
+}
+
+void OpRecPlayer::handle(const OpRec::Initialize& op)
+{
+    // Initialize operation
+    // Check version
+    if (op.version != std::atof(OPREC_VERSION))
+        ExaDiS_fatal("Error: oprec file version %g is not compatible with oprec version = %g\n",
+        op.version, OPREC_VERSION);
+    /*
+    // Check communication type and layout
+    if (op.commname != std::string(system->comm->name()) ||
+        (system->comm->ndom - op.ndom).norm2() > 0)
+        ExaDiS_fatal("Error: cannot replay with a different communication layout (%s: %d x %d x %d)\n",
+        op.commname.c_str(), op.ndom.x, op.ndom.y, op.ndom.z);
+    */
+}
+
+void OpRecPlayer::handle(const OpRec::TimeIntegrate& op)
+{
+    // Time-integration operation
+    system->realdt = op.dt;
+
+    if (op.rec_pos) {
+        DeviceDisNet* net = system->get_device_network();
+        Kokkos::resize(system->xold, net->Nnodes_local);
+        System* s = system;
+        auto nodes = net->get_nodes();
+        Kokkos::parallel_for(net->Nnodes_local, KOKKOS_LAMBDA(const int i) {
+            s->xold(i) = nodes[i].pos;
+        });
+        Kokkos::fence();
+    }
+}
+
+void OpRecPlayer::handle(const OpRec::PlasticStrain& op)
+{
+    // Plastic strain operation
+    system->density = op.density;
+    system->dEp = op.dEp;
+    system->dWp = op.dWp;
+}
+
+void OpRecPlayer::handle(const OpRec::MoveNode& op)
+{
+    // Move node operation
+    int i = nodemap.find(op.tag);
+    Vec3 pos = op.pos;
+
+    SerialDisNet* network = system->get_serial_network();
+    network->move_node(i, pos, system->dEp);
+}
+
+int OpRecPlayer::handle(const OpRec::SplitSeg& op)
+{
+    // Split segment operation
+    SerialDisNet* network = system->get_serial_network();
+    int s = nodemap.find_seg(network, op.tag1, op.tag2);
+    Vec3 pos = op.pos;
+    int nnew = network->split_seg(s, pos);
+
+    NodeTag tagnew = network->nodes[nnew].tag;
+    if (!(tagnew == op.tagnew))
+        ExaDiS_fatal("Error: inconsistent new node tag after SplitSeg\n");
+    nodemap.add(tagnew, nnew);
+    nodemap.check_size(network,"SPLIT_SEG");
+
+    return nnew;
+}
+
+bool OpRecPlayer::handle(const OpRec::MergeNodes& op)
+{
+    // Merge nodes operation
+    int n1 = nodemap.find(op.tag1);
+    int n2 = nodemap.find(op.tag2);
+    Vec3 pos = op.pos;
+
+    SerialDisNet* network = system->get_serial_network();
+    bool error = network->merge_nodes_position(n1, n2, pos, system->dEp);
+    if (!error && system->crystal.use_glide_planes)
+        system->crystal.reset_node_glide_planes(network, n1);
+    nodemap.check_size(network,"MERGE_NODES");
+
+    return error;
+}
+
+int OpRecPlayer::handle(const OpRec::SplitMultiNode& op)
+{
+    // Split multi node operation
+    int i = nodemap.find(op.tag);
+    Vec3 p0 = op.p0;
+    Vec3 p1 = op.p1;
+
+    SerialDisNet* network = system->get_serial_network();
+    std::vector<int> arms;
+    for (const auto& t : op.tagarms) {
+        int c = nodemap.find_arm(network, op.tag, t);
+        arms.push_back(c);
+    }
+    int inew = Topology::execute_split(system, network, i, arms, p0, p1);
+
+    NodeTag tagnew = network->nodes[inew].tag;
+    if (!(tagnew == op.tagnew))
+        ExaDiS_fatal("Error: inconsistent new node tag after SplitMultiNode\n");
+    nodemap.add(tagnew, inew);
+    nodemap.check_size(network,"SPLIT_MULTI_NODE");
+
+    return inew;
+}
+
+void OpRecPlayer::handle(const OpRec::UpdateSegPlane& op)
+{
+    // Update segment plane operation
+    SerialDisNet* network = system->get_serial_network();
+    int s = nodemap.find_seg(network, op.tag1, op.tag2);
+    network->segs[s].plane = op.plane;
+}
+
+void OpRecPlayer::handle(const OpRec::PurgeNetwork& op)
+{
+    // Purge network operation
+    SerialDisNet* network = system->get_serial_network();
+    network->purge_network();
+    nodemap.reset(network);
+    nodemap.check_size(network,"PURGE_NETWORK");
+}
+
+void OpRecPlayer::handle(const OpRec::UpdateOutput& op) {}
+
+void OpRecPlayer::execute(const OpRec::Operation& op)
+{
+    if (analyses.empty()) {
+        std::visit([this](const auto& concrete_op) { handle(concrete_op); }, op);
+        return;
+    }
+
+    std::visit([this](const auto& concrete_op) {
+        OpRecContext ctx{system, nodemap};
+        for (auto* analysis : analyses) analysis->before(concrete_op, ctx);
+
+        OpRecResult res;
+        using R = decltype(handle(concrete_op));
+        if constexpr (std::is_void_v<R>) handle(concrete_op);
+        else if constexpr (std::is_same_v<R, bool>) res.error = handle(concrete_op);
+        else res.inew = handle(concrete_op);
+
+        for (auto* analysis : analyses) analysis->after(concrete_op, ctx, res);
+    }, op);
+}
+
+void OpRecPlayer::replay(const std::vector<OpRec::Operation>& ops)
+{
+    for (const OpRec::Operation& op : ops)
+        execute(op);
+}
+
+/*---------------------------------------------------------------------------
+ *
+ *    Function:     oprec_replay_on_copy()
+ *
+ *-------------------------------------------------------------------------*/
+void oprec_replay_on_copy(System* system, const SerialDisNet& ref_net,
+                          const std::vector<OpRec::Operation>& ops,
+                          const std::vector<OpRecAnalysis*>& analyses)
+{
+    SerialDisNet* net = new SerialDisNet(ref_net);
+    System* shadow_net = make_system(net, system->crystal, system->params);
+    shadow_net->oprec->deactivate();
+    {
+        OpRecPlayer player(shadow_net);
+        player.analyses = analyses;
+        player.replay(ops);
+    }
+    exadis_delete(shadow_net); // net freed upon delete
+}
+
+/*---------------------------------------------------------------------------
+ *
+ *    Method:       ExaDiSApp::oprec_save_integration()
  *
  *-------------------------------------------------------------------------*/
 void ExaDiSApp::oprec_save_integration(Control& ctrl)
@@ -162,73 +391,6 @@ void ExaDiSApp::oprec_save_integration(Control& ctrl)
 
 /*---------------------------------------------------------------------------
  *
- *    Struct:       NodeMap
- *                  Struct to track and retrieve nodes by their tag
- *
- *-------------------------------------------------------------------------*/
-struct NodeMap {
-    std::map<NodeTag,int> map;
-    
-    void reset(SerialDisNet* network) {
-        map.clear();
-        for (int i = 0; i < network->Nnodes_local; i++)
-            map.emplace(network->nodes[i].tag, i);
-    }
-    
-    inline void add(const NodeTag& tag, int i) {
-        if (find(tag, false) != -1)
-            ExaDiS_fatal("Error: node with tag = (%d,%d) already exists\n", tag.domain, tag.index);
-        map.emplace(tag, i);
-    }
-    
-    inline int find(const NodeTag& tag, bool required=true) {
-        auto iter = map.find(tag);
-        if (iter == map.end()) {
-            if (required)
-                ExaDiS_fatal("Error: cannot find node with tag = (%d,%d)\n", tag.domain, tag.index);
-            return -1;
-        } else {
-            return iter->second;
-        }
-    }
-    
-    inline int find_seg(SerialDisNet* network, const NodeTag& tag1, const NodeTag& tag2) {
-        int n1 = find(tag1);
-        int s = -1;
-        for (int i = 0; i < network->conn[n1].num; i++) {
-            if (network->nodes[network->conn[n1].node[i]].tag == tag2) {
-                s = network->conn[n1].seg[i]; break;
-            }
-        }
-        if (s < 0)
-            ExaDiS_fatal("Error: cannot find segment with tag = (%d,%d)-(%d,%d)\n",
-            tag1.domain, tag1.index, tag2.domain, tag2.index);
-        return s;
-    }
-    
-    inline int find_arm(SerialDisNet* network, const NodeTag& tag1, const NodeTag& tag2) {
-        int n1 = find(tag1);
-        int c = -1;
-        for (int i = 0; i < network->conn[n1].num; i++) {
-            if (network->nodes[network->conn[n1].node[i]].tag == tag2) {
-                c = i; break;
-            }
-        }
-        if (c < 0)
-            ExaDiS_fatal("Error: cannot find arm with tag = (%d,%d)-(%d,%d)\n",
-            tag1.domain, tag1.index, tag2.domain, tag2.index);
-        return c;
-    }
-    
-    inline void check_size(SerialDisNet* network, std::string name) {
-        if (map.size() != network->nodes.size())
-            ExaDiS_fatal("Error: inconsistent node sizes %lu - %lu after %s\n",
-            map.size(), network->nodes.size(), name.c_str());
-    }
-};
-
-/*---------------------------------------------------------------------------
- *
  *    Function:     ExaDiSApp::oprec_replay()
  *                  Function to replay a simulation from OpRec files.
  *
@@ -243,8 +405,7 @@ void ExaDiSApp::oprec_replay(Control& ctrl, std::string oprec_file)
     OpRec* oprec = system->oprec;
     oprec->deactivate();
     
-    NodeMap nodemap;
-    nodemap.reset(system->get_serial_network());
+    OpRecPlayer oprec_player(system);
     
     timer.reset();
     
@@ -277,130 +438,13 @@ void ExaDiSApp::oprec_replay(Control& ctrl, std::string oprec_file)
         // Main loop
         while (oprec->step()) {
         
-            OpRec::OpAny* op = oprec->current();
+            OpRec::Operation* op = oprec->current();
+
+            // System level updates
+            oprec_player.execute(*op);
             
-            if (op->type() == typeid(OpRec::Initialize))
-            {
-                // Initialize
-                OpRec::Initialize* opcur = std::any_cast<OpRec::Initialize>(op);
-                // Check version
-                if (opcur->version != std::atof(OPREC_VERSION))
-                    ExaDiS_fatal("Error: oprec file version %g is not compatible with oprec version = %g\n",
-                    opcur->version, OPREC_VERSION);
-                /*
-                // Check communication type and layout
-                if (opcur->commname != std::string(system->comm->name()) ||
-                    (system->comm->ndom - opcur->ndom).norm2() > 0)
-                    ExaDiS_fatal("Error: cannot replay with a different communication layout (%s: %d x %d x %d)\n",
-                    opcur->commname.c_str(), opcur->ndom.x, opcur->ndom.y, opcur->ndom.z);
-                */
-            }
-            else if (op->type() == typeid(OpRec::TimeIntegrate))
-            {
-                // Time-integration
-                OpRec::TimeIntegrate* opcur = std::any_cast<OpRec::TimeIntegrate>(op);
-                
-                system->realdt = opcur->dt;
-                
-                if (opcur->rec_pos) {
-                    DeviceDisNet* net = system->get_device_network();
-                    Kokkos::resize(system->xold, net->Nnodes_local);
-                    System* s = system;
-                    Kokkos::parallel_for(net->Nnodes_local, KOKKOS_LAMBDA(const int i) {
-                        auto nodes = net->get_nodes();
-                        s->xold(i) = nodes[i].pos;
-                    });
-                    Kokkos::fence();
-                }
-            }
-            else if (op->type() == typeid(OpRec::PlasticStrain))
-            {
-                // Plastic strain
-                OpRec::PlasticStrain* opcur = std::any_cast<OpRec::PlasticStrain>(op);
-                system->density = opcur->density;
-                system->dEp = opcur->dEp;
-                system->dWp = opcur->dWp;
-            }
-            else if (op->type() == typeid(OpRec::MoveNode))
-            {
-                // Move node
-                OpRec::MoveNode* opcur = std::any_cast<OpRec::MoveNode>(op);
-                int i = nodemap.find(opcur->tag);
-                Vec3 pos = opcur->pos;
-                
-                SerialDisNet* network = system->get_serial_network();
-                network->move_node(i, pos, system->dEp);
-            }
-            else if (op->type() == typeid(OpRec::SplitSeg))
-            {
-                // Split segment
-                OpRec::SplitSeg* opcur = std::any_cast<OpRec::SplitSeg>(op);
-                
-                SerialDisNet* network = system->get_serial_network();
-                int s = nodemap.find_seg(network, opcur->tag1, opcur->tag2);
-                Vec3 pos = opcur->pos;
-                int nnew = network->split_seg(s, pos);
-                
-                NodeTag tagnew = network->nodes[nnew].tag;
-                if (!(tagnew == opcur->tagnew))
-                    ExaDiS_fatal("Error: inconsistent new node tag after SplitSeg\n");
-                nodemap.add(tagnew, nnew);
-                nodemap.check_size(network,"SPLIT_SEG");
-            }
-            else if (op->type() == typeid(OpRec::MergeNodes))
-            {
-                // Merge nodes
-                OpRec::MergeNodes* opcur = std::any_cast<OpRec::MergeNodes>(op);
-                int n1 = nodemap.find(opcur->tag1);
-                int n2 = nodemap.find(opcur->tag2);
-                Vec3 pos = opcur->pos;
-                
-                SerialDisNet* network = system->get_serial_network();
-                bool error = network->merge_nodes_position(n1, n2, pos, system->dEp);
-                if (!error && system->crystal.use_glide_planes)
-                    system->crystal.reset_node_glide_planes(network, n1);
-                nodemap.check_size(network,"MERGE_NODES");
-            }
-            else if (op->type() == typeid(OpRec::SplitMultiNode))
-            {
-                // Split multi node
-                OpRec::SplitMultiNode* opcur = std::any_cast<OpRec::SplitMultiNode>(op);
-                int i = nodemap.find(opcur->tag);
-                Vec3 p0 = opcur->p0;
-                Vec3 p1 = opcur->p1;
-                
-                SerialDisNet* network = system->get_serial_network();
-                std::vector<int> arms;
-                for (const auto& t : opcur->tagarms) {
-                    int c = nodemap.find_arm(network, opcur->tag, t);
-                    arms.push_back(c);
-                }
-                int inew = Topology::execute_split(system, network, i, arms, p0, p1);
-                
-                NodeTag tagnew = network->nodes[inew].tag;
-                if (!(tagnew == opcur->tagnew))
-                    ExaDiS_fatal("Error: inconsistent new node tag after SplitMultiNode\n");
-                nodemap.add(tagnew, inew);
-                nodemap.check_size(network,"SPLIT_MULTI_NODE");
-            }
-            else if (op->type() == typeid(OpRec::UpdateSegPlane))
-            {
-                // Udpate segment plane
-                OpRec::UpdateSegPlane* opcur = std::any_cast<OpRec::UpdateSegPlane>(op);
-                
-                SerialDisNet* network = system->get_serial_network();
-                int s = nodemap.find_seg(network, opcur->tag1, opcur->tag2);
-                network->segs[s].plane = opcur->plane;
-            }
-            else if (op->type() == typeid(OpRec::PurgeNetwork))
-            {
-                // Purge network
-                SerialDisNet* network = system->get_serial_network();
-                network->purge_network();
-                nodemap.reset(network);
-                nodemap.check_size(network,"PURGE_NETWORK");
-            }
-            else if (op->type() == typeid(OpRec::UpdateOutput))
+            // Driver level updates
+            if (std::holds_alternative<OpRec::UpdateOutput>(*op))
             {
                 // Stepping
                 istep++;

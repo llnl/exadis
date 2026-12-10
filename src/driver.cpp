@@ -428,8 +428,11 @@ void ExaDiSApp::update_mechanics(Control& ctrl)
     
     tottime += system->realdt;
     
-    if (system->oprec)
+    if (system->oprec) {
+        // Update plastic strain due to topological operations
+        system->oprec->add_op(OpRec::PlasticStrain(system->dEp, system->dWp, system->density));
         system->oprec->add_op(OpRec::UpdateOutput());
+    }
 }
 
 /*---------------------------------------------------------------------------
