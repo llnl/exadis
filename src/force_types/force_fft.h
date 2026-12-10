@@ -213,7 +213,6 @@ struct FFTPlan<Kokkos::SYCL> : FFTPlanBase {
                                           static_cast<std::int64_t>(Ny),
                                           static_cast<std::int64_t>(Nz)};
         desc = new descriptor_t(dims);
-        desc->set_value(oneapi::mkl::dft::config_param::PLACEMENT, DFTI_NOT_INPLACE);
         desc->commit(Kokkos::SYCL().sycl_queue());
         plan_created = true;
     }
@@ -235,13 +234,14 @@ struct FFT3DTransform<Kokkos::SYCL>
                    const ViewType& in, const ViewType& out,
                    int sign)
     {
+        if (in.data() != out.data())
+            ExaDiS_fatal("Error: MKL FFT only supports in-place transforms\n");
         auto& queue = Kokkos::SYCL().sycl_queue();
-        auto* in_ptr = reinterpret_cast<std::complex<double>*>(in.data());
-        auto* out_ptr = reinterpret_cast<std::complex<double>*>(out.data());
+        auto* data_ptr = reinterpret_cast<std::complex<double>*>(in.data());
         if (sign == FFT_FORWARD) {
-            oneapi::mkl::dft::compute_forward(*plan.desc, in_ptr, out_ptr);
+            oneapi::mkl::dft::compute_forward(*plan.desc, data_ptr);
         } else {
-            oneapi::mkl::dft::compute_backward(*plan.desc, in_ptr, out_ptr);
+            oneapi::mkl::dft::compute_backward(*plan.desc, data_ptr);
         }
         queue.wait_and_throw();
     }
