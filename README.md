@@ -14,6 +14,25 @@ Note: Although ExaDiS is a fully functional code, it is currently under active d
 ExaDiS is part of the [OpenDiS](https://github.com/OpenDiS/OpenDiS) framework, where this repository is included as a submodule. To obtain the code as part of OpenDiS (preferred way), follow the instructions at the [OpenDiS documentation](https://opendis.github.io/OpenDiS/installation/index.html).
 
 
+## Precipitate force
+
+`FORCE_PARTICLE` adds the outward force from Tushar Jogi's ParaDiS `ParticleForce.c` to an ExaDiS `GLOBAL_MODEL`. This example combines the core, self and applied-stress forces with one centered precipitate whose full edge is 120 Burgers-vector lengths and whose APB energy is 0.15 J/m².
+
+```python
+from pyexadis_base import CalForce
+
+force = CalForce(state, force_mode="GLOBAL_MODEL", cell=cell, force_list={
+    "FORCE_CORE_SELF_PKEXT": {},
+    "FORCE_PARTICLE": {"edge_length": 120.0, "apb_energy": 0.15},
+})
+```
+
+In C++, add the same contribution to an existing `ForceGlobal` with `force->add<ForceGlobal::FORCE_PARTICLE>(system, ForceType::PARTICLE::Params(120.0, 0.15));`.
+
+`edge_length` corresponds to ParaDiS `ScaleFactor * Cubelength`. Both it and `transition_length` (default 10) are in units of `state["burgmag"]`, which is specified in meters. The default `apb_energy` is 0.15 J/m². With `num_particles=1` (default), the inclusion is centered in the cell. Values from 2 through 8 populate the cell octants in the original ParaDiS order. Zero disables the contribution.
+
+The axis-aligned particle surface is given by `x⁴ + y⁴ + z⁴ = (edge_length/2)⁴` relative to its center. The segment midpoint samples the outward surface normal and the original tanh profile within the transition distance on either side. Each endpoint receives half the integrated force. This applies to every segment character and retains the component perpendicular to the slip plane. Periodic directions use ExaDiS's minimum-image convention.
+
 ## ExaDiS as a standalone
 
 Alternatively, the code can be obtained as a standalone. ExaDiS is implemented using the [Kokkos](https://kokkos.org) framework and built using the CMake build system. A typical standalone installation of the code follows the steps below:

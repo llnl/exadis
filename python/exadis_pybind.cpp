@@ -1074,6 +1074,12 @@ PYBIND11_MODULE(pyexadis, m) {
     py::class_<ForceType::CORE_SELF_PKEXT::Params>(force_core, "Params")
         .def(py::init<double, double>(), py::arg("Ecore")=-1.0, py::arg("Ecore_junc_fact")=1.0);
     
+    // Outward quartic-particle force
+    py::class_<ForceType::PARTICLE, Force> force_particle(force_m, "PARTICLE");
+    py::class_<ForceType::PARTICLE::Params>(force_particle, "Params")
+        .def(py::init<double, double, double, int>(), py::arg("edge_length"),
+             py::arg("apb_energy")=0.15, py::arg("transition_length")=10.0, py::arg("num_particles")=1);
+
     // COREMD_SELF_PKEXT
     py::class_<ForceType::COREMD_SELF_PKEXT, Force> force_coremd(force_m, "COREMD_SELF_PKEXT");
     py::class_<ForceType::COREMD_SELF_PKEXT::Params>(force_coremd, "Params")
