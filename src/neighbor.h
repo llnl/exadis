@@ -40,16 +40,16 @@ public:
  *-------------------------------------------------------------------------*/
 struct NeighborList {
     typedef Kokkos::View<int*, T_memory_space> T_list;
-    T_list beg;
+    Kokkos::View<int64_t*, T_memory_space> beg;
     T_list count;
     T_list list;
-    int Ntotnei = 0;
-    
+    int64_t Ntotnei = 0;
+
     struct NeiListAccessor {
         NeighborList* neilist;
         KOKKOS_FORCEINLINE_FUNCTION
         int operator()(int i, const int& n) {
-            int beg = neilist->beg(i);
+            int64_t beg = neilist->beg(i);
             return neilist->list(beg+n);
         }
     };

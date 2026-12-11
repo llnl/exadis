@@ -1872,8 +1872,24 @@ void CollisionRetroactive::retroactive_collision_parallel(System* system)
     Kokkos::fence();
     
     double cutoff = sqrt(4.0*dr2max+0.5*l2max) + rann;
-    generate_neighbor_list(system, net, neilist, cutoff, Neighbor::NeiSeg);
-    NeighborList* d_neilist = neilist;
+    // Go through the neighbor boxes directly instead of storing a list: one
+    // fast node makes the cutoff, and so the list, very long.
+    NeighborBox* neighbox = exadis_new<NeighborBox>(system, net, cutoff, Neighbor::NeiSeg);
+    double cutoff2 = neighbox->cutoff * neighbox->cutoff;
+    
+    // Furthest any point of each segment can be from its current midpoint
+    // during the two time intervals tested below
+    Kokkos::View<double*, T_memory_space> reach("reach", net->Nsegs_local);
+    Kokkos::parallel_for(net->Nsegs_local, KOKKOS_LAMBDA(const int& i) {
+        int n1 = segs[i].n1;
+        int n2 = segs[i].n2;
+        Vec3 p1 = nodes[n1].pos;
+        Vec3 p2 = cell.pbc_position(p1, nodes[n2].pos);
+        double d1 = fmax((cell.pbc_position(p1, xold(n1))-p1).norm(), dt*nodes[n1].v.norm());
+        double d2 = fmax((cell.pbc_position(p2, xold(n2))-p2).norm(), dt*nodes[n2].v.norm());
+        reach(i) = 0.5*(p2-p1).norm() + fmax(d1, d2);
+    });
+    Kokkos::fence();
     
     // Look for collisions between segments
     int max_collisions = 2 * net->Nsegs_local;
@@ -1893,13 +1909,21 @@ void CollisionRetroactive::retroactive_collision_parallel(System* system)
         Vec3 pold1 = cell.pbc_position(p1, xold(n1));
         Vec3 pold2 = cell.pbc_position(p2, xold(n2));
         
-        auto count = d_neilist->get_count();
-        auto nei = d_neilist->get_nei();
+        Vec3 pi = neighbox->pos(i);
+        Vec3i id = neighbox->find_box_coord(pi);
         
-        int Nnei = count[i];
-        for (int j = 0; j < Nnei; j++) {
-            int k = nei(i,j); // neighbor seg
+        for (int ib = 0; ib < 27; ib++) {
+        Vec3 delta_pbc;
+        int box = neighbox->neighbor_box_index(id, ib, delta_pbc);
+        if (box < 0) continue;
+        for (int k = neighbox->boxes(box); k >= 0; k = neighbox->nextInBox(k)) {
             if (i <= k) continue; // collision with segments k>i
+            if (neighbox->get_neighbor_dist2(pi, k, delta_pbc) > cutoff2) continue;
+            
+            // Skip pairs that are too far apart to meet
+            double rmax = reach(i) + reach(k) + rann;
+            Vec3 dmid = cell.pbc_position(pi, neighbox->pos(k)) - pi;
+            if (dmid.norm2() > rmax*rmax) continue;
             
             int n3 = segs[k].n1;
             int n4 = segs[k].n2;
@@ -1948,8 +1972,10 @@ void CollisionRetroactive::retroactive_collision_parallel(System* system)
                 Lcollisions(idx,1) = L2;
             }
         }
+        }
     });
     Kokkos::fence();
+    exadis_delete(neighbox);
     
     if (max_collisions > 0 && ncollisions() >= max_collisions) {
         ncollisions() = max_collisions;
