@@ -729,6 +729,27 @@ public:
             nodes[i].pos = xold(i);
         }
     };
+
+    // Set nodal velocities to the average velocity over the full step.
+    // After subcycling, nodes[i].v holds the velocity of the last subcycled 
+    // group, which is computed from that group's partial forces only. Downstream
+    // modules (e.g. collision) need a velocity consistent with the step.
+    struct SetStepVelocities {
+        DeviceDisNet* net;
+        T_x xold;
+        double dt;
+        SetStepVelocities(DeviceDisNet* _net, T_x& _xold, double _dt) :
+        net(_net), xold(_xold), dt(_dt) {}
+
+        KOKKOS_INLINE_FUNCTION
+        void operator() (const int& i) const {
+            auto nodes = net->get_nodes();
+            auto cell = net->cell;
+            Vec3 r = nodes[i].pos;
+            Vec3 rold = cell.pbc_position(r, xold(i));
+            nodes[i].v = 1.0/dt * (r - rold);
+        }
+    };
     
     void build_groups_lists(System* system, bool hinge=true)
     {
@@ -922,6 +943,13 @@ public:
                 subcycle |= (subtime[i] < system->realdt);
             if (subtime[0] >= system->realdt) subcycle = false;
         }
+
+        // Replace partial-force velocities by the step-averaged velocities
+        if (system->realdt > 0.0) {
+            Kokkos::parallel_for(network->Nnodes_local, SetStepVelocities(network, xold, system->realdt));
+            Kokkos::fence();
+        }
+
         system->devtimer[TIMER_SUBCYCLING].stop();
         
         write_stats();
