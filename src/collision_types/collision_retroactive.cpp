@@ -1583,7 +1583,10 @@ void CollisionRetroactive::retroactive_collision(System* system)
             // don't do the collision.
             Vec3 d1 = network->nodes[mergenode1].pos - network->cell.pbc_position(network->nodes[mergenode1].pos, newpos);
             Vec3 d2 = network->nodes[mergenode2].pos - network->cell.pbc_position(network->nodes[mergenode2].pos, newpos);
-            if ((d1.norm2() > 16 * mindist2) && (d2.norm2() > 16 * mindist2)) {
+            // Reject if either node would be thrown: when the glide planes of
+            // both nodes intersect at a single point, AdjustCollisionPoint can
+            // return a point far from one node even though it sits on the other.
+            if ((d1.norm2() > 16 * mindist2) || (d2.norm2() > 16 * mindist2)) {
                 continue;
             }
             
@@ -1776,7 +1779,8 @@ void CollisionRetroactive::retroactive_collision(System* system)
                 // If it looks like the node will be thrown a significant distance
                 // don't do the collision.
                 Vec3 d1 = network->nodes[mergenode1].pos - network->cell.pbc_position(network->nodes[mergenode1].pos, newpos);
-                if (d1.norm2() > 16 * mindist2) {
+                Vec3 d2 = network->nodes[mergenode2].pos - network->cell.pbc_position(network->nodes[mergenode2].pos, newpos);
+                if ((d1.norm2() > 16 * mindist2) || (d2.norm2() > 16 * mindist2)) {
                     continue;
                 }
                 
@@ -1861,6 +1865,7 @@ void CollisionRetroactive::retroactive_collision_parallel(System* system)
     }, Kokkos::Max<double>(dr2max));
     
     double l2max = 0.0;
+    Kokkos::View<double*, T_memory_space> reach("reach", net->Nsegs_local);
     Kokkos::parallel_reduce(net->Nsegs_local, KOKKOS_LAMBDA(const int i, double& l2val) {
         int n1 = segs[i].n1;
         int n2 = segs[i].n2;
@@ -1868,6 +1873,10 @@ void CollisionRetroactive::retroactive_collision_parallel(System* system)
         Vec3 p2 = cell.pbc_position(p1, nodes[n2].pos);
         double l2 = (p2-p1).norm2();
         if (l2 > l2val) l2val = l2;
+        // Furthest any point of the segment can be from its current midpoint
+        double d1 = fmax((cell.pbc_position(p1, xold(n1))-p1).norm(), dt*nodes[n1].v.norm());
+        double d2 = fmax((cell.pbc_position(p2, xold(n2))-p2).norm(), dt*nodes[n2].v.norm());
+        reach(i) = 0.5*sqrt(l2) + fmax(d1, d2);
     }, Kokkos::Max<double>(l2max));
     Kokkos::fence();
     
@@ -1876,20 +1885,6 @@ void CollisionRetroactive::retroactive_collision_parallel(System* system)
     // fast node makes the cutoff, and so the list, very long.
     NeighborBox* neighbox = exadis_new<NeighborBox>(system, net, cutoff, Neighbor::NeiSeg);
     double cutoff2 = neighbox->cutoff * neighbox->cutoff;
-    
-    // Furthest any point of each segment can be from its current midpoint
-    // during the two time intervals tested below
-    Kokkos::View<double*, T_memory_space> reach("reach", net->Nsegs_local);
-    Kokkos::parallel_for(net->Nsegs_local, KOKKOS_LAMBDA(const int& i) {
-        int n1 = segs[i].n1;
-        int n2 = segs[i].n2;
-        Vec3 p1 = nodes[n1].pos;
-        Vec3 p2 = cell.pbc_position(p1, nodes[n2].pos);
-        double d1 = fmax((cell.pbc_position(p1, xold(n1))-p1).norm(), dt*nodes[n1].v.norm());
-        double d2 = fmax((cell.pbc_position(p2, xold(n2))-p2).norm(), dt*nodes[n2].v.norm());
-        reach(i) = 0.5*(p2-p1).norm() + fmax(d1, d2);
-    });
-    Kokkos::fence();
     
     // Look for collisions between segments
     int max_collisions = 2 * net->Nsegs_local;
@@ -2088,7 +2083,7 @@ void CollisionRetroactive::retroactive_collision_parallel(System* system)
         // don't do the collision.
         Vec3 d1 = network->nodes[mergenode1].pos - network->cell.pbc_position(network->nodes[mergenode1].pos, newpos);
         Vec3 d2 = network->nodes[mergenode2].pos - network->cell.pbc_position(network->nodes[mergenode2].pos, newpos);
-        if ((d1.norm2() > 16 * mindist2) && (d2.norm2() > 16 * mindist2)) {
+        if ((d1.norm2() > 16 * mindist2) || (d2.norm2() > 16 * mindist2)) {
             continue;
         }
         
@@ -2284,7 +2279,8 @@ void CollisionRetroactive::retroactive_collision_parallel(System* system)
                 // If it looks like the node will be thrown a significant distance
                 // don't do the collision.
                 Vec3 d1 = network->nodes[mergenode1].pos - network->cell.pbc_position(network->nodes[mergenode1].pos, newpos);
-                if (d1.norm2() > 16 * mindist2) {
+                Vec3 d2 = network->nodes[mergenode2].pos - network->cell.pbc_position(network->nodes[mergenode2].pos, newpos);
+                if ((d1.norm2() > 16 * mindist2) || (d2.norm2() > 16 * mindist2)) {
                     continue;
                 }
                 
