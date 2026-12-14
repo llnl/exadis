@@ -42,7 +42,7 @@ void test_neighborlist()
     std::vector<double> cutoffs = {100.0, 1000.0, 2000.0, 5000.0, 7500.0, 15000.0};
     for (double cutoff : cutoffs) {
         generate_neighbor_list(system, net, neilist, cutoff, Neighbor::NeiSeg);
-        printf("%d\n", neilist->Ntotnei);
+        printf("%lld\n", (long long)neilist->Ntotnei);
     }
     
     exadis_delete(neilist);
