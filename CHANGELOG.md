@@ -2,6 +2,37 @@
 All notable changes to ExaDiS will be documented in this file.
 
 
+## Version 0.3.0 - Dec 15, 2026
+
+### Added
+- Added packages approach
+- Added convert tool to convert dislocation configurations between various formats
+- Added new dislocations configuration output formats (data, hdf5, json, ca, vtk) and write_format driver option
+- Added option to provide list of physical nodes in physical_links() method
+- Added mobility BCC_0C
+- Added modifications to have Force FFT work with SYCL
+- Extended NeighborBox to accept user-defined positions
+- Added Cmake PYEXADIS_OUTPUT_DIR to specify the output directory for the pyexadis library
+
+
+### Changed
+- Refactored the OpRec implementation to allow for OpRecAnalysis classes
+- Changed some of the CMake logic to install a linkable library
+
+
+### Fixed
+- Replaced partial-force velocities by the step-averaged velocities after subcycling integration
+- Fixed collision issue by checking if either node is trown a significant distance
+- Fixed int overflow in neighbor-list build
+- Fixed issue to avoid double counting with update_node_plastic_strain for connected nodes
+- Fixed plastic spin write typo in OpRec
+- Fixed bug in pyexadis OneNodeMobility() method returning force instead of velocity
+- Changed atomic_add to use the real() method for gridval in ForceFFT
+- Added missing stress rotation in SimulateNetwork driver
+- Guarded against unphysical hinge collisions
+- Added saturation function to prevent force blow-up in BCC_NL mobility
+
+
 ## Version 0.2.0 - Mar 4, 2026
 
 ### Added

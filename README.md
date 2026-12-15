@@ -1,6 +1,6 @@
 # ExaDiS
 
-ExaDiS version 0.2
+ExaDiS version 0.3
 
 ExaDiS (Exascale Dislocation Simulator) is a set of software modules written to enable numerical simulations of large groups of moving and interacting dislocations, line defects in crystals responsible for crystal plasticity. By tracking time evolution of sufficiently large dislocation ensembles, ExaDiS predicts plasticity response and plastic strength of crystalline materials.
 
@@ -92,6 +92,7 @@ Below is a list of the various CMake build option specific to ExaDiS. The build 
 * `EXADIS_BUILD_EXAMPLES` (optional, default=`Off`): builds examples that are in the `examples/` folder
 * `EXADIS_BUILD_TESTS` (optional, default=`Off`): builds test cases that are in the `tests/` folder
 * `EXADIS_BUILD_TOOLS` (optional, default=`Off`): builds tools that are in the `tools/` folder
+* `EXADIS_PACKAGES` (optional, default=``): specifies list (semicolon separated) of optional packages from the `packages/` folder to be included in the build, e.g. `-DEXADIS_PACKAGES="package1;package2"`.
 
 Kokkos related main build options: (see full list [here](https://kokkos.org/kokkos-core-wiki/keywords.html))
 * `Kokkos_ENABLE_SERIAL` (optional, default=`On`): enable/disable compilation with the serial (CPU) backend
@@ -108,6 +109,7 @@ Brief description of the directories within this repository:
 
 * `cmake/` : pre-defined build system options
 * `examples/` : examples of scripts and simulations
+* `packages/` : source files for optional packages
 * `python/` : files related to the python binding implementation
 * `src/` : C++ source and header files (`*.cpp`, `*.h`)
 * `tests/` : files for testing and debugging

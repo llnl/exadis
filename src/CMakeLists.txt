@@ -44,8 +44,17 @@ foreach(SUBDIR ${EXADIS_SUBDIRECTORIES})
     list(APPEND EXADIS_BUILD_INCLUDES 
         "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/${FOLDER_NAME}>"
     )
-    list(APPEND EXADIS_INSTALL_INCLUDES 
+    list(APPEND EXADIS_INSTALL_INCLUDES
         "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/exadis/${FOLDER_NAME}>"
+    )
+endforeach()
+
+# Package directories (headers are installed in include/exadis/packages/<name>)
+foreach(PKG_DIR ${EXADIS_PACKAGE_DIRS})
+    get_filename_component(PKG_NAME "${PKG_DIR}" NAME)
+    list(APPEND EXADIS_BUILD_INCLUDES "$<BUILD_INTERFACE:${PKG_DIR}>")
+    list(APPEND EXADIS_INSTALL_INCLUDES
+        "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/exadis/packages/${PKG_NAME}>"
     )
 endforeach()
 
@@ -89,6 +98,15 @@ install(DIRECTORY ./
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/exadis
     FILES_MATCHING PATTERN "*.h" PATTERN "*.hpp"
 )
+
+# Install the headers of the enabled packages
+foreach(PKG_DIR ${EXADIS_PACKAGE_DIRS})
+    get_filename_component(PKG_NAME "${PKG_DIR}" NAME)
+    install(DIRECTORY "${PKG_DIR}/"
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/exadis/packages/${PKG_NAME}
+        FILES_MATCHING PATTERN "*.h" PATTERN "*.hpp"
+    )
+endforeach()
 
 # Install all dynamically generated headers from the subdirectories
 if(ALL_GENERATED_HEADERS)

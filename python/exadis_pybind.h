@@ -398,6 +398,8 @@ MobilityBind make_mobility(Params& params, py::dict mobparams)
 
 #include "exadis_pybind_registry.h"
 #include "mobility_global_list.h"
+// Python bindings of the enabled packages (EXADIS_PACKAGES)
+#include "package_pybind_list.h"
 
 
 namespace ExaDiS { namespace pybind {

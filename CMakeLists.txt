@@ -46,7 +46,7 @@ endif()
 set(EXADIS_MACROS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/cmake/macros")
 
 project(ExaDiS
-    VERSION 0.2.0
+    VERSION 0.3.0
     LANGUAGES CXX
 )
 
@@ -55,6 +55,13 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 #---------------------------------------------------------
 # KOKKOS package
 #---------------------------------------------------------
+# Kokkos requires C++17. Make sure it is properly set in case some
+# third-party subprojects wrote a different version into the cache.
+if(DEFINED CMAKE_CXX_STANDARD AND CMAKE_CXX_STANDARD LESS 17)
+    message(STATUS "Raising CMAKE_CXX_STANDARD from ${CMAKE_CXX_STANDARD} to 17 (required by Kokkos)")
+    set(CMAKE_CXX_STANDARD 17 CACHE STRING "C++ standard" FORCE)
+    set(CMAKE_CXX_STANDARD 17)
+endif()
 find_package(Kokkos QUIET)
 if(NOT Kokkos_FOUND)
     get_filename_component(kokkos_path "kokkos/core" REALPATH)
@@ -108,11 +115,15 @@ set(EXADIS_SUBDIRECTORIES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/cross_slip_types
 )
 
+# Packages compiled into ExaDiS (EXADIS_PACKAGES option)
+include("${EXADIS_MACROS_DIR}/packages.cmake")
+
 set(EXADIS_INCLUDE_DIRS
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_BINARY_DIR}/src/force_types
     ${CMAKE_CURRENT_BINARY_DIR}/src/mobility_types
     ${EXADIS_SUBDIRECTORIES}
+    ${EXADIS_PACKAGE_DIRS}
     ${FFT_INC_DIR}
 )
 
@@ -135,6 +146,16 @@ add_subdirectory(src)
 if(EXADIS_PYTHON_BINDING)
     add_subdirectory(python)
 endif()
+
+# Package build scripts (CMakeLists.txt of the enabled packages), processed
+# once the exadis and pyexadis targets exist so that packages can build their
+# own targets and add sources to pyexadis (e.g. target_sources(pyexadis ...))
+foreach(PKG_DIR ${EXADIS_PACKAGE_DIRS})
+    if(EXISTS "${PKG_DIR}/CMakeLists.txt")
+        get_filename_component(PKG_NAME "${PKG_DIR}" NAME)
+        add_subdirectory("${PKG_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/packages/${PKG_NAME}")
+    endif()
+endforeach()
 if(EXADIS_BUILD_EXAMPLES)
     add_subdirectory(examples)
 endif()

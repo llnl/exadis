@@ -8,6 +8,7 @@
  *-------------------------------------------------------------------------*/
 
 #include "exadis_pybind.h"
+#include <algorithm>
 
 namespace ExaDiS {
 
@@ -430,42 +431,113 @@ ForceBind make_force(Params& params, typename F::Params& fparams, Cell cell)
     return ForceBind(force, model, params, cutoff);
 }
 
+/*---------------------------------------------------------------------------
+ *
+ *    Function:     cast_force_params
+ *                  Convert the parameters of a GLOBAL_MODEL force contribution
+ *                  given either as a Params object, or as a dict of keyword
+ *                  arguments of the python Params class.
+ *
+ *-------------------------------------------------------------------------*/
+template<class P>
+P cast_force_params(const std::string& key, py::handle value)
+{
+    if (py::isinstance<py::dict>(value)) {
+        py::handle cls = py::detail::get_type_handle(typeid(P), false);
+        if (!cls)
+            throw py::type_error("No python binding found for the Params class of force "
+                                 "contribution " + key + ": give a Params object instead of a dict");
+        return cls(**py::reinterpret_borrow<py::dict>(value)).template cast<P>();
+    }
+    return value.cast<P>();
+}
+
+std::vector<std::string> global_force_list()
+{
+    std::vector<std::string> forces;
+    #define X(TYPE, ALIAS) forces.push_back(#ALIAS);
+        EXADIS_FORCE_GLOBAL_LIST
+    #undef X
+    // composite force
+    forces.push_back("FORCE_LONG_FFT_SHORT_ISO");
+    // full models
+    forces.push_back("LINE_TENSION_MODEL");
+    forces.push_back("CUTOFF_MODEL");
+    forces.push_back("DDD_FFT_MODEL");
+    return forces;
+}
+
 ForceBind make_force_global(Params& params, py::dict& fparams, Cell cell)
 {
-    params.check_params(false);
-    System* system = make_system(new SerialDisNet(cell), Crystal(params.crystal), params);
-    
-    ForceType::GLOBAL_MODEL* force = exadis_new<ForceType::GLOBAL_MODEL>();
+    // Check force keys before building anything
+    std::vector<std::string> available = global_force_list();
     for (auto item : fparams) {
         std::string key = item.first.cast<std::string>();
-        bool matched = false;
-
-        // Auto-generated mapping from string keys to add<T> calls
-        #define X(TYPE, ALIAS) \
-            if (!matched && key == #ALIAS) { \
-                ForceGlobal::ALIAS::Params p = item.second.cast<ForceGlobal::ALIAS::Params>(); \
-                force->add<ForceGlobal::ALIAS>(system, p); \
-                matched = true; \
-            }
-            EXADIS_FORCE_GLOBAL_LIST
-        #undef X
-
-        // Composite builder
-        if (!matched && key == "FORCE_LONG_FFT_SHORT_ISO") {
-            ForceGlobal::FORCE_FFT::Params p = item.second.cast<ForceGlobal::FORCE_FFT::Params>();
-            force->add_LONG_FFT_SHORT_ISO(system, p);
-            matched = true;
-        }
-
-        if (!matched) {
-            ExaDiS_fatal("Unsupported force key in fparams: %s\n", key.c_str());
+        if (std::find(available.begin(), available.end(), key) == available.end()) {
+            std::string msg = "Unknown GLOBAL_MODEL force contribution " + key + ". Available contributions:";
+            for (auto& f : available) msg += " " + f;
+            msg += ". Contributions defined in packages require ExaDiS to be built "
+                   "with the package enabled (cmake option -DEXADIS_PACKAGES=...)";
+            throw py::value_error(msg);
         }
     }
-    
+
+    params.check_params(false);
+    System* system = make_system(new SerialDisNet(cell), Crystal(params.crystal), params);
+
+    ForceType::GLOBAL_MODEL* force = exadis_new<ForceType::GLOBAL_MODEL>();
+    try {
+        for (auto item : fparams) {
+            std::string key = item.first.cast<std::string>();
+            bool matched = false;
+
+            // Auto-generated mapping from string keys to add<T> calls
+            #define X(TYPE, ALIAS) \
+                if (!matched && key == #ALIAS) { \
+                    ForceGlobal::ALIAS::Params p = cast_force_params<ForceGlobal::ALIAS::Params>(key, item.second); \
+                    force->add<ForceGlobal::ALIAS>(system, p); \
+                    matched = true; \
+                }
+                EXADIS_FORCE_GLOBAL_LIST
+            #undef X
+
+            // Composite builder
+            if (!matched && key == "FORCE_LONG_FFT_SHORT_ISO") {
+                force->add_LONG_FFT_SHORT_ISO(system,
+                    cast_force_params<ForceGlobal::FORCE_FFT::Params>(key, item.second)
+                );
+                matched = true;
+            }
+            // Full models
+            else if (!matched && key == "LINE_TENSION_MODEL") {
+                force->add<ForceGlobal::FORCE_LINE_TENSION>(system,
+                    cast_force_params<ForceGlobal::FORCE_LINE_TENSION::Params>(key, item.second)
+                );
+                matched = true;
+            } else if (!matched && key == "CUTOFF_MODEL") {
+                force->add<ForceGlobal::FORCE_CORE_SELF_PKEXT>(system, ForceGlobal::FORCE_CORE_SELF_PKEXT::Params());
+                force->add<ForceGlobal::FORCE_SEGSEG_ISO>(system,
+                    cast_force_params<ForceGlobal::FORCE_SEGSEG_ISO::Params>(key, item.second)
+                );
+                matched = true;
+            } else if (!matched && key == "DDD_FFT_MODEL") {
+                force->add<ForceGlobal::FORCE_CORE_SELF_PKEXT>(system, ForceGlobal::FORCE_CORE_SELF_PKEXT::Params());
+                force->add_LONG_FFT_SHORT_ISO(system,
+                    cast_force_params<ForceGlobal::FORCE_FFT::Params>(key, item.second)
+                );
+                matched = true;
+            }
+        }
+    } catch (...) {
+        exadis_delete(force);
+        exadis_delete(system);
+        throw;
+    }
+
     double cutoff = system->neighbor_cutoff; // needed in topology force calculations
-    
+
     exadis_delete(system);
-    
+
     return ForceBind(force, ForceBind::GLOBAL_MODEL, params, cutoff);
 }
 
@@ -847,7 +919,14 @@ PYBIND11_MODULE(pyexadis, m) {
     m.attr("__version__") = EXADIS_VERSION;
     m.attr("__build__") = "Serial";
     m.attr("MPI") = py::bool_(false);
-    
+
+    // Packages compiled into the module (cmake option EXADIS_PACKAGES)
+    std::vector<std::string> packages;
+    #define X(NAME) packages.push_back(#NAME);
+        EXADIS_PACKAGE_LIST
+    #undef X
+    m.attr("packages") = packages;
+
     // Constants
     m.attr("BCC_CRYSTAL") = py::int_((int)BCC_CRYSTAL);
     m.attr("FCC_CRYSTAL") = py::int_((int)FCC_CRYSTAL);
@@ -1158,12 +1237,17 @@ PYBIND11_MODULE(pyexadis, m) {
             return make_force<ForceType::SUBCYCLING_MODEL>(params, fparams, cell);
         }, py::arg("params"), py::arg("fparams"), py::arg("cell"));
     
+    // Force types bound outside of this file (e.g. packages)
+    ForceBindingRegistry::bind_all(force_m);
+
     // GLOBAL_MODEL
     py::class_<ForceType::GLOBAL_MODEL, Force> force_global(force_m, "GLOBAL_MODEL");
     force_global
         .def_static("make", [](Params& params, py::dict& fparams, Cell& cell) {
             return make_force_global(params, fparams, cell);
         }, py::arg("params"), py::arg("fparams"), py::arg("cell"));
+    // Names of the force contributions available in the force_list
+    force_global.attr("available_forces") = global_force_list();
     
     // ForcePython
     py::class_<ForcePython, Force> force_python(force_m, "ForcePython");

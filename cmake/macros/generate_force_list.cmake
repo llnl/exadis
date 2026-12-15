@@ -9,14 +9,20 @@ endif()
 
 set(includes "")
 set(entries "")
+set(aliases "")
+set(alias_files "")
 
 foreach(h IN LISTS FORCE_HEADERS)
-  # Compute an include path
+  # Compute an include path: relative to ROOT_DIR for core headers,
+  # file name for headers located elsewhere (e.g. in packages, whose
+  # directories are added to the include paths)
   file(TO_CMAKE_PATH "${h}" h_norm)
+  get_filename_component(inc_path "${h_norm}" NAME)
   if(DEFINED ROOT_DIR)
-    file(RELATIVE_PATH inc_path "${ROOT_DIR}" "${h_norm}")
-  else()
-    get_filename_component(inc_path "${h_norm}" NAME)
+    file(RELATIVE_PATH rel_path "${ROOT_DIR}" "${h_norm}")
+    if(NOT rel_path MATCHES "^\\.\\./")
+      set(inc_path "${rel_path}")
+    endif()
   endif()
 
   # Collect all EXADIS_FORCE(Type, Alias) matches per file
@@ -24,18 +30,28 @@ foreach(h IN LISTS FORCE_HEADERS)
   string(REGEX MATCHALL "EXADIS_FORCE\\([^\n]*\\)" matches "${content}")
 
   if(matches)
+    if("#include \"${inc_path}\"" IN_LIST includes)
+      message(FATAL_ERROR "Two force headers are included as ${inc_path}, "
+                          "rename one of them (found ${h_norm})")
+    endif()
     list(APPEND includes "#include \"${inc_path}\"")
     foreach(m IN LISTS matches)
       string(REGEX REPLACE "EXADIS_FORCE\\([ \t]*([^,]+)[ \t]*,[ \t]*([^\\)]+)[ \t]*\\)" "\\1" ftype "${m}")
       string(REGEX REPLACE "EXADIS_FORCE\\([ \t]*([^,]+)[ \t]*,[ \t]*([^\\)]+)[ \t]*\\)" "\\2" fname "${m}")
       string(STRIP "${ftype}" ftype)
       string(STRIP "${fname}" fname)
+      list(FIND aliases "${fname}" idx)
+      if(NOT idx EQUAL -1)
+        list(GET alias_files ${idx} other)
+        message(FATAL_ERROR "Force alias ${fname} is registered twice, "
+                            "in ${other} and in ${h_norm}")
+      endif()
+      list(APPEND aliases "${fname}")
+      list(APPEND alias_files "${h_norm}")
       list(APPEND entries "    X(${ftype}, ${fname})")
     endforeach()
   endif()
 endforeach()
-
-list(REMOVE_DUPLICATES includes)
 
 # Write the output file
 file(WRITE "${OUT_FILE}" "")

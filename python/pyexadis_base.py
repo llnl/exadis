@@ -263,22 +263,18 @@ class CalForce:
             if len(force_list) == 0:
                 raise ValueError("CalForce::GLOBAL_MODEL: empty list of forces")
             self.force_list = force_list
+            # Each contribution is given as a dict of keyword arguments of its
+            # Params class (or directly as a Params object), and is converted
+            # by the binding. This includes contributions defined in packages.
+            available = pyexadis.Force.GLOBAL_MODEL.available_forces
             fparams = {}
             for key, val in force_list.items():
-                if key in ['FORCE_LINE_TENSION', 'FORCE_CORE_SELF_PKEXT']:
-                    fparams[key] = pyexadis.Force.CORE_SELF_PKEXT.Params(**val)
-                elif key == 'FORCE_COREMD_SELF_PKEXT':
-                    fparams[key] = pyexadis.Force.COREMD_SELF_PKEXT.Params(**val)
-                elif key == 'FORCE_SEGSEG_ISO':
-                    fparams[key] = pyexadis.Force.SEGSEG_ISO.Params(**val)
-                elif key == 'FORCE_SEGSEG_ISO_FFT':
-                    fparams[key] = pyexadis.Force.SEGSEG_ISO_FFT.Params(**val)
-                elif key in ['FORCE_LONG_FFT_SHORT_ISO', 'FORCE_FFT']:
-                    fparams[key] = pyexadis.Force.ForceFFT.Params(**val)
-                elif key in ['FORCE_N2_ISO']:
-                    fparams[key] = pyexadis.Force.BRUTE_FORCE_N2.Params(**val)
-                else:
-                    raise ValueError(f"CalForce::GLOBAL_MODEL: unknown force contribution '{key}'")
+                if key not in available:
+                    raise ValueError(f"CalForce::GLOBAL_MODEL: unknown force contribution '{key}'. "
+                                     f"Available contributions: {', '.join(available)}. "
+                                     f"Contributions defined in packages require ExaDiS to be built "
+                                     f"with the package enabled (cmake option -DEXADIS_PACKAGES=...)")
+                fparams[key] = dict(val) if isinstance(val, dict) else val
             self.force = pyexadis.Force.GLOBAL_MODEL.make(params=self.params, fparams=fparams, cell=cell)
             
         else:
@@ -654,6 +650,10 @@ class SimulateNetwork:
                  write_format: Union[str, List[str]]= ['data'],
                  exadis_plastic_strain: bool=True,
                  **kwargs) -> None:
+        if 'packages' in kwargs:
+            raise TypeError(f"{type(self).__name__} does not support the packages option. "
+                            f"Use the SimulateNetworkPackages driver (packages/packages.py) "
+                            f"to run a simulation with packages.")
         self.calforce = calforce
         self.mobility = mobility
         self.timeint = timeint

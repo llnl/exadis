@@ -9,14 +9,20 @@ endif()
 
 set(includes "")
 set(entries "")
+set(aliases "")
+set(alias_files "")
 
 foreach(h IN LISTS MOBILITY_HEADERS)
-  # Compute an include path
+  # Compute an include path: relative to ROOT_DIR for core headers,
+  # file name for headers located elsewhere (e.g. in packages, whose
+  # directories are added to the include paths)
   file(TO_CMAKE_PATH "${h}" h_norm)
+  get_filename_component(inc_path "${h_norm}" NAME)
   if(DEFINED ROOT_DIR)
-    file(RELATIVE_PATH inc_path "${ROOT_DIR}" "${h_norm}")
-  else()
-    get_filename_component(inc_path "${h_norm}" NAME)
+    file(RELATIVE_PATH rel_path "${ROOT_DIR}" "${h_norm}")
+    if(NOT rel_path MATCHES "^\\.\\./")
+      set(inc_path "${rel_path}")
+    endif()
   endif()
 
   # Collect all EXADIS_MOBILITY(Type, Alias) matches per file
@@ -24,18 +30,28 @@ foreach(h IN LISTS MOBILITY_HEADERS)
   string(REGEX MATCHALL "EXADIS_MOBILITY\\([^\n]*\\)" matches "${content}")
 
   if(matches)
+    if("#include \"${inc_path}\"" IN_LIST includes)
+      message(FATAL_ERROR "Two mobility headers are included as ${inc_path}, "
+                          "rename one of them (found ${h_norm})")
+    endif()
     list(APPEND includes "#include \"${inc_path}\"")
     foreach(m IN LISTS matches)
       string(REGEX REPLACE "EXADIS_MOBILITY\\([ \t]*([^,]+)[ \t]*,[ \t]*([^\\)]+)[ \t]*\\)" "\\1" mname "${m}")
       string(REGEX REPLACE "EXADIS_MOBILITY\\([ \t]*([^,]+)[ \t]*,[ \t]*([^\\)]+)[ \t]*\\)" "\\2" malias "${m}")
       string(STRIP "${mname}" mname)
       string(STRIP "${malias}" malias)
+      list(FIND aliases "${malias}" idx)
+      if(NOT idx EQUAL -1)
+        list(GET alias_files ${idx} other)
+        message(FATAL_ERROR "Mobility alias ${malias} is registered twice, "
+                            "in ${other} and in ${h_norm}")
+      endif()
+      list(APPEND aliases "${malias}")
+      list(APPEND alias_files "${h_norm}")
       list(APPEND entries "    X(${mname}, ${malias})")
     endforeach()
   endif()
 endforeach()
-
-list(REMOVE_DUPLICATES includes)
 
 # Write the output file
 file(WRITE "${OUT_FILE}" "")
