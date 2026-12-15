@@ -8,7 +8,9 @@ simulation.
 
 ## Available packages
 
-No available packages yet.
+| Package | Description |
+|---|---|
+| [`particle_apb`](particle_apb/) | Outward anti-phase boundary (APB) force exerted by cuboidal precipitates on the dislocation segments at their interface. Adds the `GLOBAL_MODEL` force contribution `FORCE_PARTICLE_APB` and the `ParticleAPB` python package. |
 
 Examples of python packages used in the tutorial (`FEM`, `Precipitates`,
 `MachineStiffnessLoading`, `StressStrainMonitor`, ...) are prototypes
