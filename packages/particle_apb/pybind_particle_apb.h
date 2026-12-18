@@ -25,14 +25,20 @@
 EXADIS_FORCE_BINDING(PARTICLE_APB)
 {
     py::class_<ForceType::PARTICLE_APB, Force> force(m, "PARTICLE_APB");
-    py::class_<ForceType::PARTICLE_APB::Params>(force, "Params")
-        .def(py::init<double, double, double, int>(),
+    using Params = ForceType::PARTICLE_APB::Params;
+    py::class_<Params>(force, "Params")
+        .def(py::init<Params::EdgeLength, double, double, std::optional<int>,
+                      std::optional<std::vector<Vec3>>>(),
              py::arg("edge_length"), py::arg("apb_energy")=0.15,
-             py::arg("transition_length")=10.0, py::arg("num_particles")=1)
-        .def_readonly("edge_length", &ForceType::PARTICLE_APB::Params::edge_length)
-        .def_readonly("apb_energy", &ForceType::PARTICLE_APB::Params::apb_energy)
-        .def_readonly("transition_length", &ForceType::PARTICLE_APB::Params::transition_length)
-        .def_readonly("num_particles", &ForceType::PARTICLE_APB::Params::num_particles);
+             py::arg("transition_length")=10.0, py::arg("num_particles")=py::none(),
+             py::arg("positions")=py::none())
+        .def_readonly("edge_length", &Params::edge_length)
+        .def_readonly("apb_energy", &Params::apb_energy)
+        .def_readonly("transition_length", &Params::transition_length)
+        .def_readonly("num_particles", &Params::num_particles)
+        .def_readonly("positions", &Params::positions)
+        .def("check_initial_nodes", &Params::check_initial_nodes,
+             py::arg("cell"), py::arg("nodes"), py::arg("Rorient")=Mat33().eye());
 }
 
 #endif
